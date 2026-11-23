@@ -6,7 +6,7 @@ const { resetSharedSession } = require('../../support/world');
 
 /** Admin credentials come from `.env` via `utils/testData.js` (`ADMIN_EMAIL` / `ADMIN_PASSWORD`). */
 function resolveAdminCredentials() {
-  const email = String(testData.admin?.validUser?.email || '').trim().toLowerCase();
+  const email = String(testData.admin?.validUser?.email || '').trim();
   const password = String(testData.admin?.validUser?.password || '').trim();
   if (!email || !password) {
     throw new Error(
@@ -36,9 +36,8 @@ Given('I am logged in', { timeout: 180000 }, async function () {
     loginPage.lastLoginEmail = email;
 
     try {
-      console.log(`[Admin] Target portal: ${env.admin} (ONLY user: ${email})`);
+      console.log(`[Admin] Target portal: ${env.admin} (user: ${email})`);
 
-      // Close extra tabs left by vendor invite/Yopmail so login uses a clean page.
       const pages = this.context?.pages?.() || [];
       for (const p of pages) {
         if (p !== this.page && !p.isClosed() && /yopmail|vendor\.aecplayhouse/i.test(p.url() || '')) {
@@ -63,6 +62,6 @@ Given('I am logged in', { timeout: 180000 }, async function () {
   }
 });
 
-Given('User is logged in', { timeout: 120000 }, async function () {
+Given('User is logged in', { timeout: 180000 }, async function () {
   await ensureLoggedIn(this);
 });

@@ -36,6 +36,12 @@ const urls = {
   leadManagerMaster: joinUrl(adminBase, '/leadmanager/master?isActive=true&isSnoozed=false'),
   factoryManagement: joinUrl(adminBase, '/factory-management'),
   customerSupport: joinUrl(adminBase, '/customer-support'),
+  locationManagementPreferences: joinUrl(adminBase, '/preferences/location-management'),
+  locationManagementPreferencesStages: joinUrl(
+    adminBase,
+    '/preferences/location-management?tab=stages'
+  ),
+  preferencesHub: joinUrl(adminBase, '/preferences'),
   joinUrl,
   stripSlash,
   pathnameOf,
@@ -59,6 +65,9 @@ const urls = {
   isCustomerSupport(url) {
     const path = pathnameOf(url);
     return path === '/customer-support' || path.startsWith('/customer-support/');
+  },
+  isLocationManagementPreferences(url) {
+    return pathnameOf(url) === '/preferences/location-management';
   },
   /** Client/lead profile hub opened from Clients/Projects (`/client/profile?...&projectId=`). */
   isClientProjectProfile(url) {

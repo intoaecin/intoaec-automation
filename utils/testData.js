@@ -9,7 +9,7 @@ function fromEnv(name, fallback) {
 const testData = {
   admin: {
     validUser: {
-      email: fromEnv('ADMIN_EMAIL', 'kumar@diy.in'),
+      email: fromEnv('ADMIN_EMAIL', 'thara5568@yopmail.com'),
       password: fromEnv('ADMIN_PASSWORD', 'Simple@10'),
     },
     invalidUser: { email: 'wrong@gmail.com', password: 'wrongpass' },
@@ -68,8 +68,8 @@ const testData = {
   },
   client: {
     validUser: {
-      email: fromEnv('CLIENT_EMAIL', 'client@gmail.com'),
-      password: fromEnv('CLIENT_PASSWORD', 'Client@10'),
+      email: fromEnv('CLIENT_EMAIL', 'mydheen020@yopmail.com'),
+      password: fromEnv('CLIENT_PASSWORD', 'Courage@10'),
     },
     portalUser: {
       email: 'bhavani123@yopmail.com',
@@ -97,6 +97,14 @@ const testData = {
       projectId: process.env.ADMIN_MVB_PROJECT_ID || '1808c568-ab81-47de-9559-9cbd6d9c56b7',
       clientId: process.env.ADMIN_MVB_CLIENT_ID || '810fe142-aae5-4596-91af-8710a241c5e3',
     },
+  },
+  /**
+   * Optional preferred project for Location Management.
+   * When empty, tests create one disposable Active Clients client/project.
+   * Override: LOCATION_MGMT_PROJECT=<project name> (optional hint only — still verified Add-enabled).
+   */
+  locationManagement: {
+    project: fromEnv('LOCATION_MGMT_PROJECT', ''),
   },
 };
 

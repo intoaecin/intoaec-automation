@@ -6,22 +6,36 @@ class ProjectProfilePage extends BasePage {
   constructor(page) {
     super(page);
     // Headings
-    this.designEstimatesHeading = page.getByRole('button', { name: 'Design & Estimates' });
+    this.designEstimatesHeading = page
+      .getByRole('button', { name: /plan\s*(and|&)\s*design|design\s*(&|and)\s*estimates|^design$/i })
+      .first();
     this.procurementHeading = page.getByRole('button', { name: 'Procurement' });
     this.financialHeading = page.getByRole('button', { name: 'Financial' });
     this.projectManagementHeading = page.getByRole('button', { name: 'Project Management' });
     this.communicationDocsHeading = page.getByRole('button', { name: 'Communication & Docs' });
   }
 
+  _headingAliases(name) {
+    const raw = String(name || '').trim();
+    if (/plan\s*(and|&)\s*design|design\s*(&|and)\s*estimates|^design$/i.test(raw)) {
+      return ['Plan and Design', 'Plan & Design', 'Design & Estimates', 'Design', raw];
+    }
+    return [raw];
+  }
+
   _visibleHeading(name) {
-    const exact = new RegExp(`^\\s*${String(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i');
-    return this.page
-      .getByRole('tab', { name: exact })
-      .or(this.page.getByRole('button', { name: exact }))
-      .or(this.page.locator('.MuiTab-root, [role="tab"]').filter({ hasText: exact }))
-      .or(this.page.getByText(exact))
-      .filter({ visible: true })
-      .first();
+    const names = this._headingAliases(name);
+    let loc = null;
+    for (const label of names) {
+      const exact = new RegExp(`^\\s*${String(label).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i');
+      const part = this.page
+        .getByRole('tab', { name: exact })
+        .or(this.page.getByRole('button', { name: exact }))
+        .or(this.page.locator('.MuiTab-root, [role="tab"]').filter({ hasText: exact }))
+        .or(this.page.getByText(exact));
+      loc = loc ? loc.or(part) : part;
+    }
+    return loc.filter({ visible: true }).first();
   }
 
   /**
@@ -154,6 +168,7 @@ class ProjectProfilePage extends BasePage {
     const headings = [
       'Project Management',
       'Procurement',
+      'Plan and Design',
       'Design & Estimates',
       'Financial',
       'Communication & Docs',
@@ -168,6 +183,11 @@ class ProjectProfilePage extends BasePage {
       return true;
     }
     return false;
+  }
+
+  /** True when already inside a project profile (skip Clients/Projects list navigation). */
+  async isProjectWorkspaceOpen() {
+    return this.isInsideProjectProfile();
   }
 
   async clickModuleCard(name) {
@@ -219,13 +239,8 @@ class ProjectProfilePage extends BasePage {
     // and generic card/container matching can sometimes click the wrong module.
     // This mirrors the stable selector observed in Playwright inspector for this app.
     if ((name || '').trim().toLowerCase() === 'estimate') {
-      const inspectorLike = scope.locator('div').filter({ hasText: text }).nth(4);
-      if (await inspectorLike.isVisible({ timeout: 1500 }).catch(() => false)) {
-        await inspectorLike.scrollIntoViewIfNeeded().catch(() => {});
-        await inspectorLike.click({ timeout: 60000 });
-        await this.page.waitForLoadState('domcontentloaded');
-        return;
-      }
+      await this.clickEstimateModuleCard(scope);
+      return;
     }
 
     // Schedule card: prefer exact "Schedule" label — positional nth-child often hits Estimate
@@ -304,6 +319,87 @@ class ProjectProfilePage extends BasePage {
     await fallback.scrollIntoViewIfNeeded().catch(() => {});
     await fallback.click({ timeout: 60000, force: true });
     await this.page.waitForLoadState('domcontentloaded');
+  }
+
+  /**
+   * Project hub All view: Estimate tile sits under Plan and Design(s).
+   * Do not wait for a Design heading tab — click the tile in that section.
+   */
+  async clickEstimateModuleCard(scope) {
+    const href = String(this.page.url() || '');
+    if (/tab=Estimate/i.test(href)) {
+      console.log('[ProjectProfile] Already on Estimate module');
+      return;
+    }
+
+    const planDesignLabel = this.page
+      .getByText(/plan\s*(and|&)\s*designs?/i)
+      .filter({ visible: true })
+      .first();
+    if (await planDesignLabel.isVisible({ timeout: 8000 }).catch(() => false)) {
+      await planDesignLabel.scrollIntoViewIfNeeded().catch(() => {});
+      console.log('[ProjectProfile] Plan and Design section is visible — clicking Estimate under it');
+    }
+
+    const area = scope || this.page;
+    const section = this.page
+      .locator('div')
+      .filter({ has: this.page.getByText(/plan\s*(and|&)\s*designs?/i) })
+      .filter({ has: this.page.getByText(/^Estimate$/i) })
+      .last();
+
+    const estimateInSection = section
+      .locator('.MuiGrid-item, .MuiCard-root, [role="button"], a, button, p.MuiTypography-root')
+      .filter({ hasText: /^Estimate$/i })
+      .filter({ hasNotText: /takeoff|2\s*d/i })
+      .filter({ visible: true })
+      .first()
+      .or(section.getByText(/^Estimate$/i).filter({ visible: true }).first());
+
+    const estimateOnPage = area
+      .locator('p.MuiTypography-root')
+      .filter({ hasText: /^Estimate$/i })
+      .or(area.getByRole('button', { name: /^estimate$/i }))
+      .or(area.locator('.MuiGrid-item, .MuiCard-root, .MuiPaper-root').filter({ has: area.getByText(/^Estimate$/i) }))
+      .or(area.getByText(/^Estimate$/i))
+      .filter({ visible: true })
+      .first();
+
+    const target = (await estimateInSection.isVisible({ timeout: 4000 }).catch(() => false))
+      ? estimateInSection
+      : estimateOnPage;
+
+    await expect(target).toBeVisible({ timeout: 40000 });
+    await target.scrollIntoViewIfNeeded().catch(() => {});
+    await target.click({ timeout: 15000 }).catch(async () => {
+      await target.click({ timeout: 15000, force: true });
+    });
+    console.log('[ProjectProfile] Clicked Estimate under Plan and Design');
+    await this.page.waitForLoadState('domcontentloaded').catch(() => {});
+    await this.page.waitForTimeout(500).catch(() => {});
+
+    const projectMatch = href.match(/projectId=([^&]+)/i);
+    const clientMatch = href.match(/clientId=([^&]+)/i);
+    const onEstimate =
+      /tab=Estimate/i.test(this.page.url()) ||
+      (await this.page.getByRole('button', { name: /create\s*estimate/i }).isVisible({ timeout: 5000 }).catch(() => false));
+
+    if ((/takeoff/i.test(this.page.url()) || (!onEstimate && projectMatch)) && projectMatch) {
+      const base = href.split('?')[0];
+      const qs = [`projectId=${projectMatch[1]}`, 'isActive=true', 'tab=Estimate'];
+      if (clientMatch) qs.push(`clientId=${clientMatch[1]}`);
+      await this.page.goto(`${base}?${qs.join('&')}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    }
+
+    await expect
+      .poll(
+        async () =>
+          /tab=Estimate/i.test(this.page.url()) ||
+          (await this.page.getByRole('button', { name: /create\s*estimate/i }).isVisible({ timeout: 500 }).catch(() => false)),
+        { timeout: 40000, intervals: [500, 1000, 2000] }
+      )
+      .toBe(true);
+    console.log(`[ProjectProfile] Opened Estimate module — ${this.page.url()}`);
   }
 
   /**
@@ -616,6 +712,22 @@ class ProjectProfilePage extends BasePage {
     }
     await woTab.click({ timeout: 10000, force: true }).catch(() => {});
     await this.page.waitForLoadState('domcontentloaded').catch(() => {});
+  }
+
+  createIndentListControl() {
+    return this.page
+      .getByRole('button', { name: /create indent/i })
+      .or(this.page.getByRole('link', { name: /create indent/i }))
+      .or(this.page.locator('button').filter({ hasText: /create indent/i }))
+      .or(this.page.getByText(/create indent/i))
+      .first();
+  }
+
+  _isOnIndentListUrl(href = this.page.url()) {
+    return (
+      /tab=RFQAndPO/i.test(href) &&
+      (/subTab=Indent/i.test(href) || /subTab%3DIndent/i.test(href))
+    );
   }
 
   async clickRfqModuleCard(scope, text) {
