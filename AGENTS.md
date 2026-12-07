@@ -446,3 +446,33 @@ npm.cmd run test:admin:resources:factory
 npx.cmd cucumber-js features/admin/resources/FactoryManagement/FactoryManagement_TestCases.feature --tags "@TS01 and @TC01"
 npm.cmd run test:admin:resources:factory:tc01
 ```
+
+## API tests (`api-tests/`) — Playwright test runner
+
+API tests run with `@playwright/test` (`playwright.api.config.js`), separate from the Cucumber UI suite.
+
+```bash
+npm.cmd run test:api                     # all API specs
+npm.cmd run test:api:smoke               # @api-smoke
+npm.cmd run test:api:customer-support    # @customer-support
+npm.cmd run test:api:report              # open reports/api-report
+```
+
+**Layers (keep logic in the right one):**
+
+1. `api-tests/clients/<feature>/` — one client per Leadmanager path. Methods map to `eventType`s and return `ApiResult` (`status`, `code`, `body`, `error`, `describe()`); clients never assert and never throw on non-2xx.
+2. `api-tests/fixtures/api.fixture.js` — wires clients to an authenticated request context. Specs import `{ test, expect }` from here, never from `@playwright/test`.
+3. `api-tests/data/` — payload factories. All created data is prefixed `API-AUTO <runId>`; use random values, never fixed names.
+4. `api-tests/helpers/assertions.js`, `api-tests/schemas/` — `expectApiOk`, `expectApiError`, `expectValidationError` and response-shape checks.
+5. `api-tests/specs/<feature>/*.spec.js` — scenarios only. Tag every test with the feature tag (e.g. `@customer-support`); key happy paths also `@api-smoke`.
+
+**Auth:** `api-tests/setup/global-setup.js` logs in once through the Admin UI (`LoginPage.ensureAuthenticated`), reads `IdToken` from `/api/auth/session` and caches it in `.auth/` (gitignored) until it has < 30 min left. Optional restricted roles: `CS_VIEWER_*`, `CS_CREATOR_*`, `CS_EDITOR_*` (`_EMAIL` / `_PASSWORD`, same organization as the admin); tests needing them skip when unset.
+
+**Rules:**
+
+- Hosts come from `config/env.js` (`leadmanagerApi`, override `LEADMANAGER_API_URL`); never hardcode them.
+- Register everything you create with `cleanup` (per test) or `workerCleanup` (data seeded in `beforeAll`); call `forget…` when the test deletes it itself.
+- Scope list assertions to data the test created (unique marker in `search`), so the shared org and parallel workers cannot affect results.
+- Do not call bulk/seed operations (`DUMP_*_DEFAULT`) from tests.
+- `TEST_ENV=production` is refused unless `API_ALLOW_PRODUCTION=true`.
+- Adding a feature: new client under `clients/<feature>/`, expose it in the fixture, factory in `data/`, specs in `specs/<feature>/`.

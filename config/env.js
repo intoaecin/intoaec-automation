@@ -1,6 +1,6 @@
 // config/env.js
 // Hosts per environment. Switch with TEST_ENV=testing|production.
-// Optional overrides: ADMIN_BASE_URL, VENDOR_URL, CLIENT_URL.
+// Optional overrides: ADMIN_BASE_URL, VENDOR_URL, CLIENT_URL, LEADMANAGER_API_URL.
 
 require('./loadEnv');
 
@@ -12,11 +12,14 @@ const config = {
     vendor: 'https://vendor.aecplayhouse.com/auth/signIn',
     /** Customer Portal (OTP) — staging */
     client: 'https://staging-bac9-intoaec1.wpcomstaging.com/cutomer-portal/',
+    /** Leadmanager backend (API tests). */
+    leadmanagerApi: 'https://leadmanager.aecplayhouse.com',
   },
   production: {
     admin: 'https://app.intoaec.ai',
     vendor: 'https://vendor.intoaec.ai/',
     client: 'https://app.intoaec.ai',
+    leadmanagerApi: 'https://leadmanager.intoaec.ai',
   },
 };
 
@@ -32,4 +35,5 @@ module.exports = {
   admin: fromEnv('ADMIN_BASE_URL', selected.admin),
   vendor: fromEnv('VENDOR_URL', selected.vendor),
   client: fromEnv('CLIENT_URL', selected.client),
+  leadmanagerApi: fromEnv('LEADMANAGER_API_URL', selected.leadmanagerApi),
 };
