@@ -1,4 +1,5 @@
 const { expect } = require('@playwright/test');
+const urls = require('../../../../config/urls');
 const AssetPage = require('../Asset/AssetPage');
 const {
   syncContextToWorld,
@@ -20,10 +21,13 @@ class AssetRequestPage extends AssetPage {
       .or(page.getByText(/all asset list/i))
       .first();
 
+    // Asset Requests is a sidebar link, not a tab. Its href is /asset-management?tab=assetRequests.
     this.assetRequestsTab = page
-      .getByRole('tab', { name: /asset requests/i })
-      .or(page.getByRole('button', { name: /asset requests/i }))
+      .locator('a[href*="tab=assetRequests"]')
+      .or(page.getByRole('link', { name: /^asset requests$/i }))
+      .or(page.getByRole('button', { name: /^asset requests$/i }))
       .first();
+    this.assetRequestsUrl = urls.joinUrl(urls.adminBase, '/asset-management?tab=assetRequests');
 
     this.assetRequestsTable = page
       .locator('table')
@@ -37,73 +41,50 @@ class AssetRequestPage extends AssetPage {
       .first();
   }
 
-  async isOnAssetRequestsTab() {
-    const selected = await this.assetRequestsTab.getAttribute('aria-selected').catch(() => null);
-    if (selected === 'true') {
-      return true;
-    }
-    // Fallback: tab visible and selected class / aria
-    const tabSelected =
-      (await this.assetRequestsTab.getAttribute('aria-selected').catch(() => null)) === 'true' ||
-      /Mui-selected/i.test((await this.assetRequestsTab.getAttribute('class').catch(() => '')) || '');
-    return tabSelected;
+  isOnAssetRequestsTab() {
+    return /[?&]tab=assetRequests(?:&|$)/i.test(String(this.page.url() || ''));
   }
 
   async openAssetRequestsTab() {
-    console.log('[AssetRequestPage] Opening Asset Requests tab');
-    await expect(this.assetRequestsTab).toBeVisible({ timeout: this.defaultTimeout });
+    if (this.isOnAssetRequestsTab()) {
+      return;
+    }
 
-    // Retry click until the tab is actually selected (All Assets + Asset Requests both stay in DOM)
-    await expect(async () => {
-      const alreadySelected =
-        (await this.assetRequestsTab.getAttribute('aria-selected').catch(() => null)) === 'true';
-      if (!alreadySelected) {
-        await this.assetRequestsTab.click({ force: true });
-        await this.page.waitForTimeout(400).catch(() => {});
-      }
-      const selected =
-        (await this.assetRequestsTab.getAttribute('aria-selected').catch(() => null)) === 'true' ||
-        /Mui-selected/i.test((await this.assetRequestsTab.getAttribute('class').catch(() => '')) || '');
-      expect(selected).toBeTruthy();
-    }).toPass({ timeout: this.defaultTimeout, intervals: [500, 1000, 2000] });
+    const sidebarLink = this.assetRequestsTab;
+    if (
+      /\/asset-management(\/|$|\?)/i.test(String(this.page.url() || '')) &&
+      (await sidebarLink.isVisible({ timeout: 4000 }).catch(() => false))
+    ) {
+      console.log('[AssetRequestPage] Opening Asset Requests from the sidebar');
+      await sidebarLink.click();
+      await this.page.waitForTimeout(500).catch(() => {});
+    }
 
-    await this.page.waitForLoadState('domcontentloaded').catch(() => {});
+    if (!this.isOnAssetRequestsTab()) {
+      console.log(`[AssetRequestPage] Opening Asset Requests: ${this.assetRequestsUrl}`);
+      await this.page.goto(this.assetRequestsUrl, { waitUntil: 'domcontentloaded' });
+    }
+
+    await expect.poll(() => this.page.url(), { timeout: this.defaultTimeout }).toMatch(/tab=assetRequests/i);
     await this.page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
   }
 
   async waitForAssetRequestsListReady() {
     console.log('[AssetRequestPage] Waiting for Asset Requests list');
+    await expect.poll(() => this.page.url(), { timeout: this.defaultTimeout }).toMatch(/tab=assetRequests/i);
     await this.page.waitForLoadState('domcontentloaded').catch(() => {});
     await this.page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
-
-    // Do NOT or() heading + tab — both are visible on Manage Assets and cause strict-mode failures.
-    await expect(this.assetRequestsTab).toBeVisible({ timeout: this.defaultTimeout });
-    await expect(async () => {
-      const selected =
-        (await this.assetRequestsTab.getAttribute('aria-selected').catch(() => null)) === 'true' ||
-        /Mui-selected/i.test((await this.assetRequestsTab.getAttribute('class').catch(() => '')) || '');
-      expect(selected).toBeTruthy();
-    }).toPass({ timeout: this.defaultTimeout, intervals: [500, 1000, 2000] });
-
     await expect(this.assetRequestsTable).toBeVisible({ timeout: this.defaultTimeout });
   }
 
   async navigateToManageAssetsAssetRequestsTab() {
-    console.log('[AssetRequestPage] Navigating to Resources > Manage Assets > Asset Requests tab');
+    console.log('[AssetRequestPage] Navigating to Manage Assets > Asset Requests');
 
-    const onManageAssets =
-      (await this.addNewButton.isVisible().catch(() => false)) ||
-      (await this.assetRequestsTab.isVisible({ timeout: 2000 }).catch(() => false)) ||
-      (await this.allAssetListHeading.isVisible({ timeout: 2000 }).catch(() => false));
-
-    if (!onManageAssets) {
+    if (!/\/asset-management(\/|$|\?)/i.test(String(this.page.url() || ''))) {
       await this.navigateToManageAssets();
     }
 
-    if (!(await this.isOnAssetRequestsTab())) {
-      await this.openAssetRequestsTab();
-    }
-
+    await this.openAssetRequestsTab();
     await this.waitForAssetRequestsListReady();
   }
 
@@ -159,11 +140,12 @@ class AssetRequestPage extends AssetPage {
   async clickRowMenuAction(row, actionRegex) {
     console.log(`[AssetRequestPage] Clicking row menu action matching ${actionRegex}`);
     await this.openRowActionMenu(row);
-    const menuItem = this.page
+    const openMenu = this.page.locator('[role="menu"]').filter({ visible: true }).last();
+    const menuItem = openMenu
       .getByRole('menuitem', { name: actionRegex })
-      .or(this.actionMenu.locator('[role="menuitem"]').filter({ hasText: actionRegex }))
-      .or(this.actionMenu.locator('li, div, span, button').filter({ hasText: actionRegex }))
-      .or(this.page.locator('[role="menu"] >> text=/approve|decline|return/i').filter({ hasText: actionRegex }))
+      .or(openMenu.locator('[role="menuitem"]').filter({ hasText: actionRegex }))
+      .or(this.page.getByRole('menuitem', { name: actionRegex }))
+      .or(this.page.getByText(actionRegex).first())
       .first();
     await expect(menuItem).toBeVisible({ timeout: 30000 });
     await menuItem.click({ force: true });
@@ -218,13 +200,16 @@ class AssetRequestPage extends AssetPage {
     const row = await this.findRequestRow(world);
     await this.clickRowMenuAction(row, /request\s*return/i);
     await this.confirmDialogIfVisible();
+    await this.page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
     syncContextToWorld(world, { lastStatus: 'RETURN_REQUESTED' });
   }
 
   async markReturnedForProject(world) {
     const row = await this.findRequestRow(world);
-    await this.clickRowMenuAction(row, /mark\s*as\s*return|mark\s*returned/i);
+    // UI label is "Mark as Return" (translation may include a leading space).
+    await this.clickRowMenuAction(row, /mark\s*as\s*return/i);
     await this.confirmDialogIfVisible();
+    await this.page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
     syncContextToWorld(world, { lastStatus: 'RETURNED' });
   }
 
@@ -290,6 +275,7 @@ class AssetRequestPage extends AssetPage {
 
     await this.ensureIssuedAssetRequestExists(world);
     await this.requestReturnForProject(world);
+    await this.verifyRequestStatus(world, 'RETURN_REQUESTED');
   }
 }
 

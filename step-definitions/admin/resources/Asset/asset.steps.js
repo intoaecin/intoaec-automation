@@ -107,6 +107,40 @@ When('I upload a valid bulk assets template file', { timeout: 180000 }, async fu
   await assetPage.uploadBulkAssetsFile(assetPage.getBulkTemplateFixturePath());
 });
 
+When('I mark the created asset as under maintenance', { timeout: 180000 }, async function () {
+  const assetPage = getAssetPage(this);
+  await assetPage.setCreatedAssetMaintenance(true);
+});
+
+When('I mark the created asset as available', { timeout: 180000 }, async function () {
+  const assetPage = getAssetPage(this);
+  await assetPage.setCreatedAssetMaintenance(false);
+});
+
+Then('the created asset should show status {string}', { timeout: 120000 }, async function (status) {
+  const assetPage = getAssetPage(this);
+  await assetPage.expectCreatedAssetStatus(status);
+});
+
+Then('delete should be disabled for the asset under maintenance', { timeout: 120000 }, async function () {
+  const assetPage = getAssetPage(this);
+  await assetPage.expectDeleteMenuStateForCreatedAsset({
+    enabled: false,
+    tooltip: /mark the asset as available before deleting it/i,
+  });
+});
+
+Then('delete should be enabled for the created asset', { timeout: 120000 }, async function () {
+  const assetPage = getAssetPage(this);
+  await assetPage.expectDeleteMenuStateForCreatedAsset({ enabled: true });
+});
+
+When('I delete the created asset from the row menu', { timeout: 180000 }, async function () {
+  const assetPage = getAssetPage(this);
+  await assetPage.deleteCreatedAssetFromMenu();
+  this.deleteAssetPage = assetPage;
+});
+
 When('I download the QR code for the created asset', { timeout: 180000 }, async function () {
   const assetPage = getAssetPage(this);
   await assetPage.downloadQrForCreatedAsset();

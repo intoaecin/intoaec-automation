@@ -410,15 +410,12 @@ class LoginPage extends BasePage {
   }
 
   /**
-   * Login as the given Admin user only.
-   * Blocks aadhi / other accounts. No account switch, no password recovery loop.
+   * Login as the Admin user from ADMIN_EMAIL / ADMIN_PASSWORD.
+   * No account switch, no password recovery loop.
    */
   async ensureAuthenticated(email, password) {
     const wantedEmail = String(email || '').trim();
     const wantedPassword = String(password || '').trim();
-    if (/aadhi@/i.test(wantedEmail)) {
-      throw new Error('aadhi@yopmail.com is blocked — use kumar@diy.in / Simple@10 only');
-    }
     this.lastLoginEmail = wantedEmail;
 
     const sessionKey = '__adminAuthenticatedEmail';

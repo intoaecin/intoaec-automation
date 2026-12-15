@@ -6,10 +6,10 @@ class EditAssetPage extends AssetPage {
     super(page);
   }
   async createAssetForEditing() {
+    process.env.ASSET_SKIP_ATTACHMENT = process.env.ASSET_SKIP_ATTACHMENT || '1';
     await this.navigateToManageAssets();
     await this.startCreateFlow();
     await this.fillAssetForm();
-    // Prefer ASSET_SKIP_ATTACHMENT=1 or ASSET_ATTACHMENT_AUTO=1 for unattended runs
     if (!this.shouldSkipAttachment()) {
       await this.attachDocumentManuallyAndWait();
     }
@@ -40,42 +40,34 @@ class EditAssetPage extends AssetPage {
 
   async editAllAssetFields() {
     this.editedAssetData = this.buildEditAssetData();
+    // Keep assetData in sync so ensureRequiredCreateFields does not restore the old name.
+    this.assetData = { ...this.assetData, ...this.editedAssetData };
     console.log(`[EditAssetPage] Editing asset to ${this.editedAssetData.name}`);
-    
-    // Log form HTML to debug fields
-    const formHTML = await this.page.locator('form, [role="dialog"], .MuiDrawer-root, [class*="drawer" i]').first().innerHTML().catch((err) => `Error: ${err.message}`);
-    console.log(`[DEBUG] Form HTML:\n${formHTML}`);
-
     await this.fillAssetFields(this.editedAssetData);
   }
 
   async submitAssetUpdate() {
     console.log('[EditAssetPage] Submitting asset update');
-    await this.page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' })).catch(() => {});
+    await this.ensureRequiredCreateFields(this.editedAssetData || this.assetData);
     await expect(this.updateButton).toBeVisible({ timeout: this.defaultTimeout });
     await expect(this.updateButton).toBeEnabled({ timeout: this.defaultTimeout });
     await this.updateButton.click();
+    await this.page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {});
   }
 
   async verifyAssetUpdatedSuccessfully() {
     const edited = this.editedAssetData;
     await this.navigateToManageAssets();
     await expect(async () => {
-      const toastVisible = await this.page
-        .locator('.MuiAlert-root, .MuiSnackbar-root, [role="alert"]')
-        .filter({ hasText: /asset|updated|saved|success/i })
+      await this.searchForAsset(edited.name);
+      const updatedRow = this.getAssetRow(edited.name);
+      await expect(updatedRow).toBeVisible({ timeout: 5000 });
+      const categoryVisible = await updatedRow
+        .getByText(edited.category, { exact: false })
         .first()
         .isVisible()
         .catch(() => false);
-
-      await this.searchForAsset(edited.name);
-      const updatedRow = this.getAssetRow(edited.name);
-      const rowVisible = await updatedRow.isVisible().catch(() => false);
-      const categoryVisible = rowVisible
-        ? await updatedRow.getByText(edited.category, { exact: false }).first().isVisible().catch(() => false)
-        : false;
-
-      expect(toastVisible || (rowVisible && categoryVisible)).toBeTruthy();
+      expect(categoryVisible).toBeTruthy();
     }).toPass({ timeout: 60000, intervals: [1000, 2000, 4000] });
   }
 

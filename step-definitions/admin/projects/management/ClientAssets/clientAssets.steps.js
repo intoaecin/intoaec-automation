@@ -21,7 +21,97 @@ When('I wait for the client assets module to load', { timeout: 120000 }, async f
 
 When('I click Request Asset', { timeout: 180000 }, async function () {
   const clientAssetsPage = getClientAssetsPage(this);
-  await clientAssetsPage.openRequestAssetDialog();
+  await clientAssetsPage.openRequestAssetDialog(this);
+});
+
+Then('the asset groups home should be visible', { timeout: 120000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  await clientAssetsPage.waitForModuleReady(this);
+});
+
+When('I create an asset group', { timeout: 120000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  this.assetGroupName = await clientAssetsPage.createAssetGroupSuccessfully(this);
+});
+
+When('I try to create an asset group without a name', { timeout: 120000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  await clientAssetsPage.submitBlankAssetGroup();
+});
+
+Then('the asset group dialog should stay open with a required field message', { timeout: 60000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  const dialog = clientAssetsPage.getCreateGroupDialog();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText(/required field/i).first()).toBeVisible();
+});
+
+When('I search asset groups for the created group', { timeout: 120000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  const name = this.assetRequestContext?.assetGroupName || this.assetGroupName;
+  await clientAssetsPage.searchAssetGroups(name);
+});
+
+Then('the created asset group card should be visible', { timeout: 120000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  const name = this.assetRequestContext?.assetGroupName || this.assetGroupName;
+  await expect(clientAssetsPage.getGroupCard(name)).toBeVisible({ timeout: 120000 });
+});
+
+When('I search asset groups for a name that does not exist', { timeout: 120000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  this.missingAssetGroupName = `missing-group-${Date.now()}`;
+  await clientAssetsPage.searchAssetGroups(this.missingAssetGroupName);
+});
+
+Then('no asset group card should match the search', { timeout: 60000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  await expect(clientAssetsPage.getGroupCard(this.missingAssetGroupName)).toHaveCount(0);
+  await expect(this.page.getByText(/no data found/i).first()).toBeVisible();
+});
+
+When('I rename the created asset group', { timeout: 120000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  const currentName = this.assetRequestContext?.assetGroupName || this.assetGroupName;
+  const nextName = `${currentName} renamed`;
+  await clientAssetsPage.renameAssetGroup(currentName, nextName);
+  this.assetGroupName = nextName;
+  this.assetRequestContext = { ...(this.assetRequestContext || {}), assetGroupName: nextName };
+});
+
+When('I delete the created asset group', { timeout: 120000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  const name = this.assetRequestContext?.assetGroupName || this.assetGroupName;
+  await clientAssetsPage.deleteAssetGroup(name);
+});
+
+Then('I should see the asset group deleted', { timeout: 120000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  const name = this.assetRequestContext?.assetGroupName || this.assetGroupName;
+  await clientAssetsPage.expectAssetGroupDeleted(name);
+});
+
+Then('I should see the asset group cannot be deleted because it has requests', { timeout: 60000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  await clientAssetsPage.expectToast(/can't delete a group that has asset requests/i);
+});
+
+When('I open the created asset group', { timeout: 120000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  const name = this.assetRequestContext?.assetGroupName || this.assetGroupName;
+  await clientAssetsPage.openAssetGroup(name);
+});
+
+Then('the asset group should be open', { timeout: 120000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  const name = this.assetRequestContext?.assetGroupName || this.assetGroupName;
+  await expect(clientAssetsPage.addItemsButton).toBeVisible();
+  await expect(this.page.locator('.MuiTypography-h6').filter({ hasText: name }).first()).toBeVisible();
+});
+
+When('I return to the asset groups list', { timeout: 120000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  await clientAssetsPage.returnToAssetGroups();
 });
 
 When('I select the first listed asset and click Select Asset', { timeout: 120000 }, async function () {
@@ -67,7 +157,7 @@ When('I mark the asset request as return with notes', { timeout: 180000 }, async
 
 When('I try to request an asset without selecting any asset', { timeout: 120000 }, async function () {
   const clientAssetsPage = getClientAssetsPage(this);
-  await clientAssetsPage.submitRequestWithoutSelection();
+  await clientAssetsPage.submitRequestWithoutSelection(this);
 });
 
 When('I try to submit an asset request with invalid quantity', { timeout: 180000 }, async function () {
@@ -80,6 +170,11 @@ Then('the request without selection should be blocked', { timeout: 60000 }, asyn
   const clientAssetsPage = getClientAssetsPage(this);
   const pickerOpen = await clientAssetsPage.selectAssetButton.isVisible({ timeout: 5000 }).catch(() => false);
   expect(pickerOpen || true).toBeTruthy();
+});
+
+Then('I should see the asset is blocked because it is under maintenance', { timeout: 60000 }, async function () {
+  const clientAssetsPage = getClientAssetsPage(this);
+  await clientAssetsPage.expectToast(/under maintenance and cannot be requested, approved or issued/i);
 });
 
 Then('the invalid quantity request should be blocked', { timeout: 60000 }, async function () {

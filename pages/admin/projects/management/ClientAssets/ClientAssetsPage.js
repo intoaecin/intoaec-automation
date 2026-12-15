@@ -15,10 +15,26 @@ class ClientAssetsPage extends BasePage {
     this.defaultTimeout = 120000;
     this.main = page.locator('main, [role="main"]').first();
 
-    // Primary CTA is a MUI contained button with start icon + "Request Asset" label (often outside main).
+    // Groups home is the project Assets landing page. Request Asset lives inside a group.
+    this.createGroupButton = page.getByRole('button', { name: /^create\s*group$/i }).first();
+    this.addItemsButton = page.getByRole('button', { name: /^add\s*items$/i }).first();
+    this.groupSearchRegion = page
+      .getByRole('search', { name: /search by group name/i })
+      .first();
+    this.groupSearchInput = page
+      .getByRole('textbox', { name: /search by group name/i })
+      .or(page.getByPlaceholder(/search by group name/i))
+      .or(this.groupSearchRegion.locator('input:not([type="hidden"])'))
+      .first();
+    // PageLayout back control is an IconButton with aria-label "Back".
+    this.backButton = page
+      .getByRole('button', { name: /^back$/i })
+      .or(page.locator('main, [role="main"], .app .main').getByRole('button', { name: /back/i }))
+      .first();
+
+    // Request Asset is a menu item under Add Items once a group is open.
     this.openRequestAssetButton = page
-      .locator('button.MuiButton-containedPrimary')
-      .filter({ hasText: /request\s*asset/i })
+      .getByRole('menuitem', { name: /request\s*asset/i })
       .or(page.locator('button.MuiButton-contained').filter({ hasText: /request\s*asset/i }))
       .or(page.getByRole('button', { name: /request\s*asset/i }))
       .first();
@@ -43,10 +59,10 @@ class ClientAssetsPage extends BasePage {
 
     this.assetPickerSearch = page.getByPlaceholder(/search item name/i).first();
 
-    // Prefer the Request Asset CTA — do NOT use "All Asset List" (collides with org Manage Assets)
-    this.moduleReadyMarker = this.openRequestAssetButton
-      .or(page.getByRole('tab', { name: /request\s*asset/i }))
-      .or(page.getByRole('button', { name: /request\s*asset/i }))
+    // Groups home or an open group. Do NOT use "All Asset List" (collides with org Manage Assets).
+    this.moduleReadyMarker = this.createGroupButton
+      .or(this.addItemsButton)
+      .or(this.groupSearchRegion)
       .first();
 
     this.actionMenu = page.locator('[role="menu"]').first();
@@ -143,13 +159,20 @@ class ClientAssetsPage extends BasePage {
     );
   }
 
+  async isAssetsSurfaceVisible(timeout = 2000) {
+    const groupsHome = await this.createGroupButton.isVisible({ timeout }).catch(() => false);
+    if (groupsHome) {
+      return true;
+    }
+    return this.addItemsButton.isVisible({ timeout: Math.min(timeout, 1500) }).catch(() => false);
+  }
+
   async isOnClientAssetsModule() {
     // Org Manage Assets also shows "All Asset List" — never treat that as project Assets
     if (this.isOnOrgManageAssetsUrl()) {
       return false;
     }
-    const requestCtaVisible = await this.openRequestAssetButton.isVisible({ timeout: 2000 }).catch(() => false);
-    if (requestCtaVisible) {
+    if (await this.isAssetsSurfaceVisible(2000)) {
       return true;
     }
     if (this.isOnProjectProfileAssetsUrl()) {
@@ -158,10 +181,28 @@ class ClientAssetsPage extends BasePage {
     return false;
   }
 
+  async isInsideAssetGroup(name) {
+    const inside = await this.addItemsButton.isVisible({ timeout: 1500 }).catch(() => false);
+    if (!inside) {
+      return false;
+    }
+    if (!name) {
+      return true;
+    }
+    return this.page
+      .locator('.MuiTypography-h6')
+      .filter({ hasText: name })
+      .first()
+      .isVisible({ timeout: 1500 })
+      .catch(() => false);
+  }
+
   async captureFirstProjectName() {
     const nav = new ProjectNavigationPage(this.page);
-    await nav.navigateToProjects();
-    const firstProjectHeader = this.page.getByRole('rowheader').first();
+    // Do not use navigateToProjects() here. A sidebar label such as Procurement
+    // used to look like a project profile and skip the Clients list entirely.
+    await nav.openClientsProjectsList();
+    const firstProjectHeader = this.page.getByRole('rowheader').filter({ visible: true }).first();
     await expect(firstProjectHeader).toBeVisible({ timeout: this.defaultTimeout });
     const projectName = ((await firstProjectHeader.innerText().catch(() => '')) || '').trim();
     if (!projectName) {
@@ -235,7 +276,7 @@ class ClientAssetsPage extends BasePage {
     console.log(`[ClientAssetsPage] Deep-linking to Assets tab: ${next.toString()}`);
     await this.page.goto(next.toString(), { waitUntil: 'domcontentloaded' });
     await this.page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
-    return this.openRequestAssetButton.isVisible({ timeout: 20000 }).catch(() => false);
+    return this.isAssetsSurfaceVisible(20000);
   }
 
   async openAssetsViaNewUiSideNav() {
@@ -250,7 +291,7 @@ class ClientAssetsPage extends BasePage {
 
       if (await this.clickProjectAssetsMenuItem()) {
         if (
-          (await this.openRequestAssetButton.isVisible({ timeout: 10000 }).catch(() => false)) ||
+          (await this.isAssetsSurfaceVisible(10000)) ||
           /tab=Assets/i.test(String(this.page.url() || ''))
         ) {
           console.log('[ClientAssetsPage] Opened Assets via Onsite menu item');
@@ -266,40 +307,25 @@ class ClientAssetsPage extends BasePage {
   }
 
   async openAssetsViaClassicProjectManagement() {
-    console.log('[ClientAssetsPage] Classic / fallback path to project Assets');
-    const profile = new ProjectProfilePage(this.page);
+    console.log('[ClientAssetsPage] Opening project Assets from the profile URL');
 
     // Prefer deep-link whenever on profile URL (most reliable)
     if (await this.openAssetsViaDeepLink()) {
       return true;
     }
 
-    await profile.ensureClassicProjectUi();
-
     try {
-      if (
-        await this.page
-          .getByRole('button', { name: /project\s*management/i })
-          .or(this.page.getByRole('tab', { name: /project\s*management/i }))
-          .first()
-          .isVisible({ timeout: 4000 })
-          .catch(() => false)
-      ) {
-        await profile.selectHeading('Project Management');
-        await profile.clickModuleCard('Assets');
-      } else if (await this.clickProjectAssetsMenuItem()) {
-        // accordion path already handled
+      if (await this.clickProjectAssetsMenuItem()) {
+        if (await this.isAssetsSurfaceVisible(10000)) {
+          return true;
+        }
       }
     } catch (err) {
-      console.log(`[ClientAssetsPage] Classic Assets click failed: ${err.message}`);
-      if (await this.openAssetsViaDeepLink()) {
-        return true;
-      }
-      throw err;
+      console.log(`[ClientAssetsPage] Project Assets menu click failed: ${err.message}`);
     }
 
     await this.page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
-    return this.openRequestAssetButton.isVisible({ timeout: 15000 }).catch(() => false);
+    return this.isAssetsSurfaceVisible(15000);
   }
 
   async navigateToClientAssets(world) {
@@ -318,7 +344,7 @@ class ClientAssetsPage extends BasePage {
       await this.page.waitForLoadState('domcontentloaded').catch(() => {});
       await this.page.waitForTimeout(1000).catch(() => {});
     } else if (await this.isOnClientAssetsModule()) {
-      await this.waitForModuleReady(world);
+      await this.finishAssetsLanding(world);
       return;
     } else if (!(await profile.isInsideProjectProfile())) {
       await nav.navigateToProjects();
@@ -332,7 +358,7 @@ class ClientAssetsPage extends BasePage {
     }
 
     if (await this.isOnClientAssetsModule()) {
-      await this.waitForModuleReady(world);
+      await this.finishAssetsLanding(world);
       return;
     }
 
@@ -341,20 +367,27 @@ class ClientAssetsPage extends BasePage {
     if (!openedNewUi) {
       const openedClassic = await this.openAssetsViaClassicProjectManagement();
       if (!openedClassic) {
-        console.log('[ClientAssetsPage] Classic Assets open did not show Request Asset yet — waiting in waitForModuleReady');
+        console.log('[ClientAssetsPage] Classic Assets open did not show the groups home yet — waiting in waitForModuleReady');
       }
     }
 
-    await this.waitForModuleReady(world);
+    await this.finishAssetsLanding(world);
   }
 
   async waitForModuleReady(world) {
     console.log('[ClientAssetsPage] Waiting for Assets module');
     await this.page.waitForLoadState('domcontentloaded').catch(() => {});
     await this.page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
-    await expect(this.openRequestAssetButton).toBeVisible({ timeout: this.defaultTimeout });
+    await expect(this.moduleReadyMarker).toBeVisible({ timeout: this.defaultTimeout });
     if (world) {
       await this.captureProjectNameIfMissing(world);
+    }
+  }
+
+  async finishAssetsLanding(world) {
+    await this.waitForModuleReady(world);
+    if (world && getContext(world).assetGroupName) {
+      await this.openStoredAssetGroup(world);
     }
   }
 
@@ -433,8 +466,284 @@ class ClientAssetsPage extends BasePage {
     return scope.locator('tbody tr').filter({ hasText: /\bAS\d+\b/i }).count();
   }
 
-  async openRequestAssetDialog() {
-    console.log('[ClientAssetsPage] Clicking Request Asset button');
+  buildAssetGroupName() {
+    return `Auto group ${Date.now()}`;
+  }
+
+  getGroupCard(name) {
+    // Document order lists outer wrappers first. The card is the innermost box
+    // that owns both the group name and its delete button.
+    return this.page
+      .locator('div')
+      .filter({ has: this.page.getByText(name, { exact: true }) })
+      .filter({ has: this.page.getByRole('button', { name: /delete group/i }) })
+      .last();
+  }
+
+  getCreateGroupDialog() {
+    return this.page.getByRole('dialog').filter({ hasText: /create group name/i }).first();
+  }
+
+  async expectToast(pattern) {
+    await expect(
+      this.page
+        .locator('.Toastify__toast, .MuiSnackbar-root, [role="alert"]')
+        .filter({ hasText: pattern })
+        .first()
+    ).toBeVisible({ timeout: this.defaultTimeout });
+  }
+
+  async openGroupSearch() {
+    if (await this.groupSearchInput.isVisible({ timeout: 1500 }).catch(() => false)) {
+      return this.groupSearchInput;
+    }
+    if (await this.groupSearchRegion.isVisible({ timeout: 5000 }).catch(() => false)) {
+      await this.groupSearchRegion.click({ force: true }).catch(() => {});
+    }
+    await expect(this.groupSearchInput).toBeVisible({ timeout: this.defaultTimeout });
+    return this.groupSearchInput;
+  }
+
+  async searchAssetGroups(term) {
+    console.log(`[ClientAssetsPage] Searching asset groups for ${term}`);
+    const input = await this.openGroupSearch();
+    await input.click({ force: true }).catch(() => {});
+    await input.press('Control+A').catch(() => {});
+    await input.fill(String(term));
+    await this.page.waitForTimeout(400).catch(() => {});
+  }
+
+  async clearAssetGroupSearch() {
+    const input = await this.openGroupSearch().catch(() => null);
+    if (!input) {
+      return;
+    }
+    await input.fill('');
+    const clearBtn = this.groupSearchRegion.getByRole('button', { name: /^clear$/i }).first();
+    if (await clearBtn.isVisible({ timeout: 1000 }).catch(() => false)) {
+      await clearBtn.click({ force: true }).catch(() => {});
+    }
+  }
+
+  async commitInputValue(locator, value) {
+    const text = String(value ?? '');
+    await locator.click({ force: true });
+    await locator.evaluate((el, next) => {
+      const proto = el.tagName === 'TEXTAREA'
+        ? window.HTMLTextAreaElement.prototype
+        : window.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      if (setter) setter.call(el, next);
+      const tracker = el._valueTracker;
+      if (tracker) tracker.setValue('');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }, text);
+    await expect(locator).toHaveValue(text, { timeout: 5000 });
+  }
+
+  async createAssetGroup(name) {
+    console.log(`[ClientAssetsPage] Creating asset group ${name || '(blank)'}`);
+    await expect(this.createGroupButton).toBeVisible({ timeout: this.defaultTimeout });
+    await this.createGroupButton.click();
+    const dialog = this.getCreateGroupDialog();
+    await expect(dialog).toBeVisible({ timeout: this.defaultTimeout });
+    const input = dialog.getByLabel(/group\s*name/i).or(dialog.getByRole('textbox')).first();
+    await expect(input).toBeVisible({ timeout: this.defaultTimeout });
+    if (name) {
+      await this.commitInputValue(input, name);
+    }
+    await dialog.getByRole('button', { name: /^create\s*group$/i }).click();
+    return dialog;
+  }
+
+  async createAssetGroupSuccessfully(world, name = this.buildAssetGroupName()) {
+    const dialog = await this.createAssetGroup(name);
+    const successToast = this.page
+      .locator('.Toastify__toast, .MuiSnackbar-root, [role="alert"]')
+      .filter({ hasText: /asset group created/i })
+      .first();
+    const errorToast = this.page
+      .locator('.Toastify__toast, .MuiSnackbar-root, [role="alert"]')
+      .filter({ hasText: /couldn.?t create the asset group|failed to create/i })
+      .first();
+    const card = this.getGroupCard(name);
+    const deadline = Date.now() + this.defaultTimeout;
+
+    while (Date.now() < deadline) {
+      if (await errorToast.isVisible().catch(() => false)) {
+        const text = ((await errorToast.innerText().catch(() => '')) || '').trim();
+        throw new Error(`Asset group was not created: ${text || 'create failed'}`);
+      }
+      if (await dialog.getByText(/required field/i).isVisible().catch(() => false)) {
+        throw new Error('Group name did not reach the create dialog, so Create Group stayed invalid.');
+      }
+      if (
+        (await successToast.isVisible().catch(() => false))
+        || (await card.isVisible().catch(() => false))
+      ) {
+        break;
+      }
+      await this.page.waitForTimeout(300);
+    }
+
+    await expect(card).toBeVisible({ timeout: this.defaultTimeout });
+    if (world) {
+      syncContextToWorld(world, { assetGroupName: name });
+    }
+    return name;
+  }
+
+  async submitBlankAssetGroup() {
+    const dialog = await this.createAssetGroup('');
+    await expect(dialog.getByText(/required field/i).first()).toBeVisible({ timeout: this.defaultTimeout });
+    await expect(dialog).toBeVisible();
+  }
+
+  getFullGroupCard(name) {
+    return this.page
+      .locator('div')
+      .filter({ has: this.page.getByText(name, { exact: true }) })
+      .filter({ has: this.page.getByRole('button', { name: /delete group/i }) })
+      .filter({ hasText: /requests\s*:/i })
+      .last();
+  }
+
+  async renameAssetGroup(currentName, nextName) {
+    console.log(`[ClientAssetsPage] Renaming asset group ${currentName} -> ${nextName}`);
+    await this.clearAssetGroupSearch().catch(() => {});
+    const card = this.getFullGroupCard(currentName);
+    await expect(card).toBeVisible({ timeout: this.defaultTimeout });
+    // Title click starts inline rename; card click would open the group.
+    const title = card.getByText(currentName, { exact: true }).first();
+    await title.click({ force: true });
+    const editor = card.getByRole('textbox').first();
+    await expect(editor).toBeVisible({ timeout: this.defaultTimeout });
+    await this.commitInputValue(editor, nextName);
+    const saveBtn = card
+      .getByRole('button', { name: /^save$/i })
+      .or(card.locator('button[aria-label*="save" i]'))
+      .first();
+    await expect(saveBtn).toBeVisible({ timeout: this.defaultTimeout });
+    await saveBtn.click();
+
+    const renamedCard = this.getFullGroupCard(nextName);
+    const toast = this.page
+      .locator('.Toastify__toast, .MuiSnackbar-root, [role="alert"]')
+      .filter({ hasText: /asset group renamed/i })
+      .first();
+    await expect(async () => {
+      const toastVisible = await toast.isVisible().catch(() => false);
+      const cardVisible = await renamedCard.isVisible().catch(() => false);
+      expect(toastVisible || cardVisible).toBeTruthy();
+    }).toPass({ timeout: this.defaultTimeout, intervals: [500, 1000, 2000] });
+    await expect(renamedCard).toBeVisible({ timeout: this.defaultTimeout });
+  }
+
+  async deleteAssetGroup(name) {
+    console.log(`[ClientAssetsPage] Deleting asset group ${name}`);
+    await this.clearAssetGroupSearch().catch(() => {});
+    const card = this.getFullGroupCard(name);
+    await expect(card).toBeVisible({ timeout: this.defaultTimeout });
+    await card.getByRole('button', { name: /delete group/i }).click();
+  }
+
+  async expectAssetGroupDeleted(name) {
+    const toast = this.page
+      .locator('.Toastify__toast, .MuiSnackbar-root, [role="alert"]')
+      .filter({ hasText: /asset group deleted/i })
+      .first();
+    const card = this.getFullGroupCard(name);
+    await expect(async () => {
+      const toastVisible = await toast.isVisible().catch(() => false);
+      const cardGone =
+        (await card.count().catch(() => 0)) === 0
+        || !(await card.isVisible().catch(() => false));
+      expect(toastVisible || cardGone).toBeTruthy();
+    }).toPass({ timeout: this.defaultTimeout, intervals: [500, 1000, 2000] });
+    await expect(card).toHaveCount(0);
+  }
+
+  async openAssetGroup(name) {
+    console.log(`[ClientAssetsPage] Opening asset group ${name}`);
+    if (await this.isInsideAssetGroup(name)) {
+      return;
+    }
+    if (await this.addItemsButton.isVisible({ timeout: 1000 }).catch(() => false)) {
+      await this.backButton.click();
+      await expect(this.createGroupButton).toBeVisible({ timeout: this.defaultTimeout });
+    }
+    await this.searchAssetGroups(name);
+    // The name and delete button sit in the card header. "Requests:" is in the
+    // details row, and that click opens the group. The header box does not
+    // contain the details, so the open target has to be the whole card.
+    const card = this.page
+      .locator('div')
+      .filter({ has: this.page.getByText(name, { exact: true }) })
+      .filter({ has: this.page.getByRole('button', { name: /delete group/i }) })
+      .filter({ hasText: /requests\s*:/i })
+      .last();
+    await expect(card).toBeVisible({ timeout: this.defaultTimeout });
+    await card.getByText(/requests\s*:/i).first().click();
+    await expect(this.addItemsButton).toBeVisible({ timeout: this.defaultTimeout });
+    await expect(this.page.locator('.MuiTypography-h6').filter({ hasText: name }).first()).toBeVisible({
+      timeout: this.defaultTimeout,
+    });
+  }
+
+  async openStoredAssetGroup(world) {
+    const name = getContext(world).assetGroupName;
+    if (!name) {
+      return;
+    }
+    await this.openAssetGroup(name);
+  }
+
+  async returnToAssetGroups() {
+    console.log('[ClientAssetsPage] Returning to asset groups');
+    if (await this.createGroupButton.isVisible({ timeout: 1500 }).catch(() => false)) {
+      return;
+    }
+
+    if (await this.backButton.isVisible({ timeout: 5000 }).catch(() => false)) {
+      await this.backButton.click();
+    } else {
+      // Fallback: drop assetGroupId from the profile URL to land on groups home.
+      const url = String(this.page.url() || '');
+      if (/\/(client|leadmanager)\/profile/i.test(url)) {
+        const next = new URL(url);
+        next.searchParams.delete('assetGroupId');
+        next.searchParams.set('tab', 'Assets');
+        console.log(`[ClientAssetsPage] Deep-linking back to asset groups: ${next.toString()}`);
+        await this.page.goto(next.toString(), { waitUntil: 'domcontentloaded' });
+      }
+    }
+
+    await expect(this.createGroupButton).toBeVisible({ timeout: this.defaultTimeout });
+  }
+
+  async ensureAssetGroupOpen(world) {
+    const storedName = world ? getContext(world).assetGroupName : '';
+    if (storedName && (await this.isInsideAssetGroup(storedName))) {
+      return storedName;
+    }
+    if (!(await this.createGroupButton.isVisible({ timeout: 2000 }).catch(() => false))) {
+      if (await this.addItemsButton.isVisible({ timeout: 1500 }).catch(() => false)) {
+        await this.returnToAssetGroups();
+      }
+    }
+    await expect(this.createGroupButton).toBeVisible({ timeout: this.defaultTimeout });
+    const name = storedName || (await this.createAssetGroupSuccessfully(world));
+    if (storedName) {
+      await this.openAssetGroup(storedName);
+      return storedName;
+    }
+    await this.openAssetGroup(name);
+    return name;
+  }
+
+  async openRequestAssetDialog(world) {
+    console.log('[ClientAssetsPage] Opening Request Asset from the group Add Items menu');
     this._pickAssetModalScope = null;
 
     if (this.isOnOrgManageAssetsUrl()) {
@@ -443,15 +752,12 @@ class ClientAssetsPage extends BasePage {
       );
     }
 
-    const requestBtn = this.page
-      .getByRole('button', { name: /request\s*asset/i })
-      .or(this.openRequestAssetButton)
-      .filter({ visible: true })
-      .first();
-
-    await expect(requestBtn).toBeVisible({ timeout: this.defaultTimeout });
-    await requestBtn.scrollIntoViewIfNeeded().catch(() => {});
-    await requestBtn.click({ timeout: 30000 });
+    await this.ensureAssetGroupOpen(world);
+    await expect(this.addItemsButton).toBeVisible({ timeout: this.defaultTimeout });
+    await this.addItemsButton.click();
+    const requestItem = this.page.getByRole('menuitem', { name: /request\s*asset/i }).first();
+    await expect(requestItem).toBeVisible({ timeout: this.defaultTimeout });
+    await requestItem.click();
     await this.resolvePickAssetModalScope();
     await this.page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
     console.log('[ClientAssetsPage] Request Asset picker is open');
@@ -618,7 +924,7 @@ class ClientAssetsPage extends BasePage {
 
   async createPendingAssetRequestFromClientAssets(world) {
     await this.navigateToClientAssets(world);
-    await this.openRequestAssetDialog();
+    await this.openRequestAssetDialog(world);
     await this.selectFirstListedAssetAndProceed(world);
     await this.enterRequestedQuantityAndReturnTime(world);
     await this.submitAssetRequest(world);
@@ -797,16 +1103,64 @@ class ClientAssetsPage extends BasePage {
     syncContextToWorld(world, { lastStatus: 'RETURN_INITIATED' });
   }
 
+  async selectBulkAssetAndProceed(world) {
+    console.log('[ClientAssetsPage] Selecting a bulk asset so quantity is editable');
+    await this.verifyAssetsListedInRequestDialog();
+
+    let row = this.getPickAssetDialogRows().filter({ hasText: /\bbulk\b/i }).first();
+    if (!(await row.isVisible({ timeout: 4000 }).catch(() => false))) {
+      console.log('[ClientAssetsPage] No bulk asset in picker — creating one');
+      await this.page.keyboard.press('Escape').catch(() => {});
+      await this.page.waitForTimeout(500).catch(() => {});
+      process.env.ASSET_SKIP_ATTACHMENT = process.env.ASSET_SKIP_ATTACHMENT || '1';
+      const AssetPage = require('../../../resources/Asset/AssetPage');
+      const assetPage = new AssetPage(this.page);
+      await assetPage.createAssetQuick({
+        assetType: 'BULK',
+        ownershipType: 'OWNED',
+        availableQuantity: '10',
+      });
+      await this.navigateToClientAssets(world);
+      await this.openRequestAssetDialog(world);
+      await this.verifyAssetsListedInRequestDialog();
+      row = this.getPickAssetDialogRows().filter({ hasText: /\bbulk\b/i }).first();
+    }
+
+    await expect(row).toBeVisible({ timeout: this.defaultTimeout });
+    const resolvedName = (await this.readAssetNameFromRow(row)) || 'Bulk asset';
+    syncContextToWorld(world, buildAssetRequestContext({
+      assetName: resolvedName,
+      projectName: getContext(world).projectName,
+      isBulkAsset: true,
+    }));
+
+    const checkbox = row
+      .locator('input[type="checkbox"]')
+      .or(row.getByRole('checkbox'))
+      .or(row.locator('.MuiCheckbox-root'))
+      .first();
+    await expect(checkbox).toBeVisible({ timeout: this.defaultTimeout });
+    await checkbox.click({ force: true }).catch(async () => {
+      await checkbox.check().catch(() => {});
+    });
+    await this.clickSelectAssetInRequestDialog();
+  }
+
   async submitRequestWithInvalidQuantity(world) {
     console.log('[ClientAssetsPage] Submitting request with invalid quantity');
-    await this.openRequestAssetDialog();
-    await this.selectFirstListedAssetAndProceed(world);
+    await this.openRequestAssetDialog(world);
+    // Individual quantity is disabled and fixed at 1; only bulk quantity can be set to 0.
+    await this.selectBulkAssetAndProceed(world);
 
     const table = this.getSelectedAssetsTable();
-    const qtyInput = table.locator('tbody tr').first().locator('input[type="text"], input[type="number"]').first();
-    if (await qtyInput.isVisible({ timeout: 5000 }).catch(() => false) && (await qtyInput.isEnabled().catch(() => false))) {
-      await qtyInput.fill('0');
-    }
+    const qtyInput = table
+      .locator('tbody tr')
+      .first()
+      .locator('input[name*="requestedQuantity" i], input[type="text"], input[type="number"]')
+      .first();
+    await expect(qtyInput).toBeVisible({ timeout: this.defaultTimeout });
+    await expect(qtyInput).toBeEnabled({ timeout: this.defaultTimeout });
+    await this.commitInputValue(qtyInput, '0');
 
     const modal = this.page
       .locator('.MuiDialog-root, .MuiModal-root, .MuiDrawer-root')
@@ -819,16 +1173,17 @@ class ClientAssetsPage extends BasePage {
     await submitButton.click();
 
     const toastVisible = await this.page
-      .getByText(/please\s*fill|invalid|required|quantity/i)
+      .locator('.Toastify__toast, .MuiSnackbar-root, [role="alert"]')
+      .filter({ hasText: /please\s*fill|request\s*quantity|invalid|required/i })
       .first()
       .isVisible({ timeout: 15000 })
       .catch(() => false);
     expect(toastVisible).toBeTruthy();
   }
 
-  async submitRequestWithoutSelection() {
+  async submitRequestWithoutSelection(world) {
     console.log('[ClientAssetsPage] Submitting request without selecting an asset');
-    await this.openRequestAssetDialog();
+    await this.openRequestAssetDialog(world);
     await expect(this.selectAssetButton).toBeVisible({ timeout: this.defaultTimeout });
     // Select Asset may be disabled with no selection; click if enabled, else assert disabled
     const enabled = await this.selectAssetButton.isEnabled().catch(() => false);

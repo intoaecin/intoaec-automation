@@ -46,29 +46,23 @@ class AssetPage extends BasePage {
       .or(page.getByText(/create\s*asset|add\s*asset|new\s*asset|edit\s*asset|update\s*asset/i))
       .first();
 
-    // Flexible locators let the test survive label or placeholder variations across environments.
-    this.assetNameInput = page
-      .getByLabel(/asset\s*name/i)
-      .or(page.getByPlaceholder(/asset\s*name/i))
-      .or(page.locator('input[name*="assetName" i], input[id*="assetName" i]'))
-      .first();
+    // The Add/Edit Asset drawer is a MUI modal. Name and category must be the
+    // inputs inside that drawer — the assets grid also has a Category filter.
+    this.assetNameInput = page.locator('input[name="assetName"]').last();
+    this.assetCategoryInput = page.locator('input[name="category"]').last();
+    this.assetIdInput = page.locator('input[name="assetID"]').last();
 
-    this.assetCategoryInput = page
-      .getByLabel(/asset\s*category|category/i)
-      .or(page.getByPlaceholder(/enter\s*asset\s*category|asset\s*category|category/i))
-      .or(page.locator('input[name*="category" i], input[id*="category" i]'))
-      .first();
-
-    this.descriptionInput = page
-      .getByLabel(/description/i)
-      .or(page.getByPlaceholder(/enter\s*description|description/i))
-      .or(page.locator('textarea[name*="description" i], textarea[id*="description" i], textarea'))
-      .first();
+    const assetModal = page
+      .locator('.MuiModal-root')
+      .filter({ has: page.locator('input[name="assetName"]') });
+    // Description and notes share name="assetDescription"; description is first.
+    this.descriptionInput = assetModal.locator('textarea[name="assetDescription"]').first();
+    this.notesInput = assetModal.locator('textarea[name="assetDescription"]').nth(1);
 
     this.unitCostInput = page
-      .getByLabel(/unit\s*cost|cost/i)
-      .or(page.getByPlaceholder(/unit\s*cost|cost/i))
-      .or(page.locator('input[name*="cost" i], input[id*="cost" i], input[type="number"]'))
+      .locator('.MuiModal-root')
+      .filter({ has: page.locator('input[name="assetName"]') })
+      .getByLabel(/unit\s*cost/i)
       .first();
 
     // MUI DatePicker: unlabeled textbox + "Choose date" adornment (no name/id="inception")
@@ -87,12 +81,6 @@ class AssetPage extends BasePage {
       .getByRole('button', { name: /^choose\s*date$/i })
       .or(page.getByLabel(/^choose\s*date$/i))
       .or(page.locator('button[aria-label*="Choose date" i], button[aria-label*="date" i]'))
-      .first();
-
-    this.notesInput = page
-      .getByLabel(/notes?/i)
-      .or(page.getByPlaceholder(/enter\s*notes?|notes?/i))
-      .or(page.locator('textarea[name*="note" i], textarea[id*="note" i], textarea[placeholder*="note" i]'))
       .first();
 
     this.attachmentTrigger = page
@@ -149,6 +137,8 @@ class AssetPage extends BasePage {
       .first();
 
     this.submitCreateButton = page
+      .locator('.MuiModal-root')
+      .filter({ has: page.locator('input[name="assetName"]') })
       .locator('button')
       .filter({ hasText: /^create$/i })
       .last();
@@ -373,10 +363,75 @@ class AssetPage extends BasePage {
 
   getAssetFormScope() {
     return this.page
-      .locator('.MuiDrawer-root, .MuiDialog-root, [role="dialog"], form')
-      .filter({ hasText: /create\s*asset|edit\s*asset|update\s*asset|asset\s*name|inception/i })
-      .first()
+      .locator('.MuiModal-root, .MuiDrawer-root, .MuiDialog-root, [role="dialog"]')
+      .filter({ has: this.page.locator('input[name="assetName"]') })
+      .last()
       .or(this.page.locator('body'));
+  }
+
+  /**
+   * The drawer fetches a serial number after it opens and then writes the form
+   * state again. Fill required fields only after that write, otherwise a
+   * controlled input snaps back to empty and Create stays disabled.
+   */
+  async waitForGeneratedAssetId() {
+    await expect(this.assetIdInput).toBeVisible({ timeout: this.defaultTimeout });
+    const started = Date.now();
+    while (Date.now() - started < 20000) {
+      const serial = ((await this.assetIdInput.inputValue().catch(() => '')) || '').trim();
+      if (serial) {
+        console.log(`[AssetPage] Asset ID ready: ${serial}`);
+        return serial;
+      }
+      await this.page.waitForTimeout(250);
+    }
+    console.log('[AssetPage] Asset ID still empty; filling the form anyway');
+    return '';
+  }
+
+  async commitControlledField(locator, value, label) {
+    const text = String(value ?? '');
+    await expect(locator).toBeVisible({ timeout: this.defaultTimeout });
+    await locator.scrollIntoViewIfNeeded().catch(() => {});
+
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await locator.click({ force: true });
+      await locator.evaluate((el, next) => {
+        const proto = el.tagName === 'TEXTAREA'
+          ? window.HTMLTextAreaElement.prototype
+          : window.HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (setter) setter.call(el, next);
+        const tracker = el._valueTracker;
+        if (tracker) tracker.setValue('');
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }, text);
+      await locator.press('Tab').catch(() => {});
+      await this.page.waitForTimeout(200);
+      const current = (await locator.inputValue().catch(() => '')) || '';
+      if (current === text) {
+        console.log(`[AssetPage] ${label} committed`);
+        return;
+      }
+      console.log(`[AssetPage] ${label} reverted to "${current}" (attempt ${attempt})`);
+      await this.page.waitForTimeout(400);
+    }
+
+    const finalValue = (await locator.inputValue().catch(() => '')) || '';
+    throw new Error(`Field ${label} did not keep "${text}". Current value: "${finalValue}"`);
+  }
+
+  async ensureRequiredCreateFields(assetData = this.assetData) {
+    if (!assetData?.name) return;
+    const nameValue = ((await this.assetNameInput.inputValue().catch(() => '')) || '').trim();
+    const categoryValue = ((await this.assetCategoryInput.inputValue().catch(() => '')) || '').trim();
+    if (nameValue !== assetData.name) {
+      await this.commitControlledField(this.assetNameInput, assetData.name, 'asset name');
+    }
+    if (categoryValue !== assetData.category) {
+      await this.commitControlledField(this.assetCategoryInput, assetData.category, 'category');
+    }
   }
 
   async pickInceptionDate(targetDate) {
@@ -475,21 +530,12 @@ class AssetPage extends BasePage {
 
   async fillAssetFields(assetData) {
     await expect(this.assetFormHeading).toBeVisible({ timeout: this.defaultTimeout });
-    await expect(this.assetNameInput).toBeVisible({ timeout: this.defaultTimeout });
-    await this.assetNameInput.click().catch(() => {});
-    await this.assetNameInput.press('Control+A').catch(() => {});
-    await this.assetNameInput.fill(assetData.name || '');
-
-    await expect(this.assetCategoryInput).toBeVisible({ timeout: this.defaultTimeout });
-    await this.assetCategoryInput.click().catch(() => {});
-    await this.assetCategoryInput.press('Control+A').catch(() => {});
-    await this.assetCategoryInput.fill(assetData.category || '');
+    await this.waitForGeneratedAssetId();
+    await this.commitControlledField(this.assetNameInput, assetData.name || '', 'asset name');
+    await this.commitControlledField(this.assetCategoryInput, assetData.category || '', 'category');
 
     if (assetData.description !== undefined) {
-      await expect(this.descriptionInput).toBeVisible({ timeout: this.defaultTimeout });
-      await this.descriptionInput.click().catch(() => {});
-      await this.descriptionInput.press('Control+A').catch(() => {});
-      await this.descriptionInput.fill(assetData.description);
+      await this.commitControlledField(this.descriptionInput, assetData.description, 'description');
     }
 
     if (assetData.assetType) {
@@ -528,11 +574,12 @@ class AssetPage extends BasePage {
 
     if (assetData.notes !== undefined) {
       await this.scrollUntilVisible(this.notesInput, 'notes');
-      await expect(this.notesInput).toBeVisible({ timeout: this.defaultTimeout });
-      await this.notesInput.click().catch(() => {});
-      await this.notesInput.press('Control+A').catch(() => {});
-      await this.notesInput.fill(assetData.notes);
+      await this.commitControlledField(this.notesInput, assetData.notes, 'notes');
     }
+
+    // The serial-number response can still land while the date picker is open
+    // and clear the controlled name/category. Put them back before submit.
+    await this.ensureRequiredCreateFields(assetData);
   }
 
   async fillAssetForm(overrides = {}) {
@@ -631,8 +678,20 @@ class AssetPage extends BasePage {
 
   async submitCreateForm() {
     console.log('[AssetPage] Submitting asset create form');
-    await this.page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' })).catch(() => {});
+    await this.ensureRequiredCreateFields();
     await expect(this.submitCreateButton).toBeVisible({ timeout: this.defaultTimeout });
+
+    const enabledQuickly = await this.submitCreateButton.isEnabled().catch(() => false);
+    if (!enabledQuickly) {
+      const nameValue = ((await this.assetNameInput.inputValue().catch(() => '')) || '').trim();
+      const categoryValue = ((await this.assetCategoryInput.inputValue().catch(() => '')) || '').trim();
+      console.log(
+        `[AssetPage] Create still disabled (name="${nameValue}", category="${categoryValue}"); committing required fields again`
+      );
+      await this.commitControlledField(this.assetNameInput, this.assetData?.name || nameValue, 'asset name');
+      await this.commitControlledField(this.assetCategoryInput, this.assetData?.category || categoryValue, 'category');
+    }
+
     await expect(this.submitCreateButton).toBeEnabled({ timeout: this.defaultTimeout });
     await this.submitCreateButton.click();
   }
@@ -964,6 +1023,79 @@ class AssetPage extends BasePage {
     const deleteVisible = await this.deleteMenuItem.isVisible({ timeout: 3000 }).catch(() => false);
     expect(deleteVisible).toBeFalsy();
     await this.page.keyboard.press('Escape').catch(() => {});
+  }
+
+  async expectToast(pattern) {
+    await expect(
+      this.page
+        .locator('.Toastify__toast, .MuiSnackbar-root, [role="alert"]')
+        .filter({ hasText: pattern })
+        .first()
+    ).toBeVisible({ timeout: this.defaultTimeout });
+  }
+
+  async confirmAssetMenuDialog() {
+    await expect(this.confirmYesButton).toBeVisible({ timeout: this.defaultTimeout });
+    await this.confirmYesButton.click();
+  }
+
+  async setCreatedAssetMaintenance(underMaintenance) {
+    const name = this.assetData?.name;
+    if (!name) {
+      throw new Error('[AssetPage] No created asset is available for the maintenance action.');
+    }
+    const menuLabel = underMaintenance ? /mark as under maintenance/i : /mark as available/i;
+    const dialogTitle = underMaintenance
+      ? /mark this asset as under maintenance/i
+      : /mark this asset as available/i;
+    console.log(`[AssetPage] ${underMaintenance ? 'Holding' : 'Releasing'} asset ${name}`);
+    await this.openRowMenuForAsset(name);
+    const menuItem = this.page.getByRole('menuitem', { name: menuLabel }).first();
+    await expect(menuItem).toBeVisible({ timeout: this.defaultTimeout });
+    await menuItem.click();
+    await expect(this.page.getByText(dialogTitle).first()).toBeVisible({ timeout: this.defaultTimeout });
+    await this.confirmAssetMenuDialog();
+    await this.expectToast(/asset status updated/i);
+  }
+
+  async expectCreatedAssetStatus(status) {
+    const name = this.assetData?.name;
+    await this.searchForAsset(name);
+    const row = this.getAssetRow(name);
+    await expect(row).toBeVisible({ timeout: this.defaultTimeout });
+    await expect(row.getByText(new RegExp(status, 'i')).first()).toBeVisible({
+      timeout: this.defaultTimeout,
+    });
+  }
+
+  async expectDeleteMenuStateForCreatedAsset({ enabled, tooltip }) {
+    await this.openRowMenuForAsset(this.assetData.name);
+    const item = this.page.getByRole('menuitem', { name: /^delete$/i }).first();
+    await expect(item).toBeVisible({ timeout: this.defaultTimeout });
+    if (enabled) {
+      await expect(item).toBeEnabled();
+    } else {
+      await expect(item).toBeDisabled();
+      if (tooltip) {
+        await item.locator('xpath=ancestor::span[1]').hover();
+        await expect(
+          this.page.getByRole('tooltip').filter({ hasText: tooltip }).first()
+        ).toBeVisible({ timeout: this.defaultTimeout });
+      }
+    }
+    await this.page.keyboard.press('Escape').catch(() => {});
+  }
+
+  async deleteCreatedAssetFromMenu() {
+    const name = this.assetData?.name;
+    console.log(`[AssetPage] Deleting created asset ${name}`);
+    await this.openRowMenuForAsset(name);
+    await expect(this.deleteMenuItem).toBeEnabled({ timeout: this.defaultTimeout });
+    await this.deleteMenuItem.click();
+    this.deleteReason = `Deleting asset ${Date.now()} during automation`;
+    await expect(this.deleteReasonInput).toBeVisible({ timeout: this.defaultTimeout });
+    await this.deleteReasonInput.fill(this.deleteReason);
+    await this.confirmAssetMenuDialog();
   }
 
   getBulkTemplateFixturePath() {
