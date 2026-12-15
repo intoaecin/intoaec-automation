@@ -23,19 +23,25 @@ class ProjectProfilePage extends BasePage {
     return [raw];
   }
 
-  _visibleHeading(name) {
+  _visibleHeading(name, root = this.page) {
     const names = this._headingAliases(name);
     let loc = null;
     for (const label of names) {
       const exact = new RegExp(`^\\s*${String(label).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i');
-      const part = this.page
+      const part = root
         .getByRole('tab', { name: exact })
-        .or(this.page.getByRole('button', { name: exact }))
-        .or(this.page.locator('.MuiTab-root, [role="tab"]').filter({ hasText: exact }))
-        .or(this.page.getByText(exact));
+        .or(root.getByRole('button', { name: exact }))
+        .or(root.locator('.MuiTab-root, [role="tab"]').filter({ hasText: exact }))
+        .or(root.getByText(exact));
       loc = loc ? loc.or(part) : part;
     }
     return loc.filter({ visible: true }).first();
+  }
+
+  _pageContent() {
+    // App sidebars sit beside `.main`. Matching "Procurement" there must not
+    // count as being inside a project profile.
+    return this.page.locator('.app .main, main, [role="main"]').first();
   }
 
   /**
@@ -165,6 +171,12 @@ class ProjectProfilePage extends BasePage {
 
   /** True when the classic project profile hub is open (any main section heading). */
   async isInsideProjectProfile() {
+    const url = String(this.page.url() || '');
+    if (/\/asset-management(\/|$|\?)/i.test(url)) {
+      return false;
+    }
+    const content = this._pageContent();
+    const scope = (await content.count().catch(() => 0)) > 0 ? content : this.page;
     const headings = [
       'Project Management',
       'Procurement',
@@ -174,11 +186,10 @@ class ProjectProfilePage extends BasePage {
       'Communication & Docs',
     ];
     for (const name of headings) {
-      if (await this._visibleHeading(name).isVisible({ timeout: 800 }).catch(() => false)) {
+      if (await this._visibleHeading(name, scope).isVisible({ timeout: 800 }).catch(() => false)) {
         return true;
       }
     }
-    const url = String(this.page.url() || '');
     if (/\/client\/profile|\/project\//i.test(url) && !/\/client(\?|$)/i.test(url)) {
       return true;
     }

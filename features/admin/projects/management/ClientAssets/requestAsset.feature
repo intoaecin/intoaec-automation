@@ -3,11 +3,7 @@ Feature: Request asset from Client Assets
 
   Background:
     Given I am logged in
-    When I navigate to the Projects page
-    And I click on the first project in the list
-    And I select the "Project Management" heading
-    And I click the "Assets" module card
-    And I wait for the client assets module to load
+    When I navigate to the project Client Assets module
 
   Scenario: Project user requests an asset from the listed assets
     When I click Request Asset
